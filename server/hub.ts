@@ -34,6 +34,7 @@ const schemas=[
   z.object({...base,type:z.literal('skip'),turnId}),
   z.object({...base,type:z.literal('kick'),playerId}),
   z.object({...base,type:z.literal('player-reaction'),targetPlayerId:playerId,kind:z.enum(['flower','egg']),quantity:z.union([z.literal(1),z.literal(10)]),setupId:z.string().uuid()}),
+  z.object({...base,type:z.literal('send-paper-note'),targetPlayerId:playerId,setupId:z.string().uuid(),text:z.string()}),
   z.object({...base,type:z.literal('chat'),text:z.string().trim().min(1).max(500)}),
   z.object({...base,type:z.literal('debug'),action:z.enum(['start-solo','expire-effects','countdown-to-one'])}),
   z.object({...base,type:z.literal('debug'),action:z.literal('grant-card'),playerId,cardId:debugCardId,makeTurn:z.boolean().optional()}),
@@ -258,6 +259,7 @@ export class Hub {
           case 'kick':host();E.requireGame(c.playerId!==session.playerId,'房主不能移除自己');E.leave(r,c.playerId,this.online(),'房主');break;
           case 'leave':E.leave(r,session.playerId,this.online());break;
           case 'player-reaction':E.sendPlayerReaction(r,session.playerId,c.targetPlayerId,c.kind,c.quantity,c.setupId);break;
+          case 'send-paper-note':E.sendPaperNote(r,session.playerId,c.targetPlayerId,c.setupId,c.text);break;
           case 'chat':r.chat.push({id:c.id,playerId:session.playerId,name:r.players.find(p=>p.id===session.playerId)?.name??session.name,text:c.text,time:Date.now()});r.chat=r.chat.slice(-100);break;
           case 'debug':host();E.debugAction(r,c);break;
           case 'admin-skip':E.skip(r,session.playerId,c.turnId,true);break;

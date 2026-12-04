@@ -4,6 +4,7 @@ import { ITEM_CARDS } from '../shared/item-cards.js';
 import { PLAYABLE_MUSIC_TRACKS, musicCandidates } from '../shared/music.js';
 import { MASKED_HEROES } from '../shared/masked-heroes.js';
 import { DRAGONMAID_IDS } from '../shared/dragonmaids.js';
+import { PAPER_NOTE_LIMIT, paperNoteLength } from '../shared/paper-note.js';
 
 export class GameError extends Error {}
 export function requireGame(value: unknown, message: string): asserts value { if (!value) throw new GameError(message); }
@@ -135,6 +136,7 @@ export function startRound(r: RoomState, pool: Card[] = []) {
   requireGame(ps.every(p=>p.id===r.hostId||p.ready),'等待所有非房主玩家准备');
   if(r.settings.mode==='random') requireGame(new Set(pool.map(c=>c.cid)).size>=ps.length,'精选题库未配置或有效卡牌不足，请配置题库或使用出题模式');
   for(const p of ps)p.reactionAllowance=100;
+  r.paperNoteSenders = [];
   r.initialDrawings=undefined;
   r.round++; r.setupId=randomUUID(); r.turnPlayerId=null; r.turnId='';r.visualEffects={};r.finalCountdown=undefined;r.music=undefined;r.drawing=undefined;
   r.entries=ps.map(p=>({playerId:p.id,submitted:false,status:'playing',attempts:r.settings.attempts,turns:0,points:0,itemCards:[]}));
@@ -156,6 +158,24 @@ export function sendPlayerReaction(r:RoomState,id:string,targetId:string,kind:Pl
   requireGame(r.entries.some(e=>e.playerId===id&&e.status!=='left'),'你将在下一局领取互动额度');
   requireGame((sender.reactionAllowance??0)>=quantity,'互动额度不足');
   sender.reactionAllowance=(sender.reactionAllowance??0)-quantity;
+}
+
+function isRoundParticipant(entry: Entry | undefined): boolean {
+  return !!entry && entry.status !== 'left' && !entry.departed;
+}
+
+export function sendPaperNote(r: RoomState, senderId: string, targetId: string, setupId: string, text: string) {
+  requireGame(r.phase === 'guessing' && r.setupId === setupId, '只能在本局猜卡阶段投递小纸条');
+  const participants = members(r).filter(p => isRoundParticipant(r.entries.find(e => e.playerId === p.id)));
+  requireGame(participants.some(p => p.id === senderId), '只有本局参赛玩家可以投递小纸条');
+  const target = participants.find(p => p.id === targetId);
+  requireGame(target && targetId !== senderId, '请选择本局其他参赛玩家');
+  const length = paperNoteLength(text);
+  requireGame(length > 0 && length <= PAPER_NOTE_LIMIT, '请输入 1 至 50 个字符的提示');
+  requireGame(!r.paperNoteSenders?.includes(senderId), '本局已投递小纸条');
+
+  (r.paperNoteSenders ??= []).push(senderId);
+  system(r, `一名匿名玩家偷偷给${target.name}塞了一张小纸条："${text.trim()}"`);
 }
 export function submitCard(r: RoomState, id: string, card: Card, setupId: string) {
   requireGame(r.phase==='setting'&&r.setupId===setupId,'出题阶段已变化，请刷新状态');
@@ -518,6 +538,7 @@ export function leave(r:RoomState,id:string,online:Set<string>,removedBy?:'房�
   const e=r.entries.find(e=>e.playerId===id);
   if(r.drawing&&(r.drawing.drawerId===id||r.drawing.userId===id))r.drawing=undefined;
   if(e?.status==='playing') { e.status='left'; e.points=0; }
+  else if(e && r.phase==='guessing')e.departed=true;
   system(r,p.name+(removedBy?' 被'+removedBy+'移出了房间':' 离开了房间'));
   const remaining=members(r);
   if(!remaining.length) { r.phase='closed'; r.turnPlayerId=null; r.turnId=''; return; }
@@ -539,14 +560,15 @@ export function leave(r:RoomState,id:string,online:Set<string>,removedBy?:'房�
 }
 export function view(r:RoomState,selfId:string,online:Set<string>,debugEnabled=false):RoomView {
   const index=r.entries.findIndex(e=>e.playerId===selfId);
-  const participant=index>=0&&r.entries[index].status!=='left'&&!r.players.find(p=>p.id===selfId)?.left;
+  const participant=isRoundParticipant(r.entries[index])&&!r.players.find(p=>p.id===selfId)?.left;
   const reveal=r.phase==='round-end'||r.phase==='match-end';
   const initial=r.phase==='drawing'&&participant?r.initialDrawings?.find(d=>d.drawerId===selfId&&!d.submitted):undefined;
   const next=participant?r.entries[(index+1)%r.entries.length]:undefined;
   return {code:r.code,hostId:r.hostId,settings:r.settings,phase:r.phase,round:r.round,turnCycle:r.turnCycle??1,canSkipTurn:canSkipTurn(r),turnPlayerId:r.turnPlayerId,turnId:r.turnId,setupId:r.setupId,version:r.version,selfId,
+    myPaperNoteSent:r.paperNoteSenders?.includes(selfId)??false,
     players:r.players.map(p=>{
       const e=r.entries.find(e=>e.playerId===p.id);
-      return {...p,name:(r.visualEffects?.clownNames?.[p.id]?.endsAt??0)>Date.now()?'🤡':p.name,online:online.has(p.id),waiting:r.phase!=='lobby'&&(!e||e.status==='left')&&!p.left,status:e?.status,attempts:e?.attempts??r.settings.attempts,turns:e?.turns??0,points:e?.points??0,submitted:e?.submitted??false,...(r.phase==='drawing'&&e&&e.status!=='left'?{drawingSubmitted:!r.initialDrawings?.some(d=>d.drawerId===p.id&&!d.submitted)}:{}),failedByGuess:e?.failedByGuess??false,
+      return {...p,name:(r.visualEffects?.clownNames?.[p.id]?.endsAt??0)>Date.now()?'🤡':p.name,online:online.has(p.id),waiting:r.phase!=='lobby'&&!isRoundParticipant(e)&&!p.left,status:e?.status,attempts:e?.attempts??r.settings.attempts,turns:e?.turns??0,points:e?.points??0,submitted:e?.submitted??false,...(r.phase==='drawing'&&e&&e.status!=='left'?{drawingSubmitted:!r.initialDrawings?.some(d=>d.drawerId===p.id&&!d.submitted)}:{}),failedByGuess:e?.failedByGuess??false,
         ...(e?.card&&(reveal||(r.phase==='guessing'&&(!participant||p.id!==selfId||e.status==='solved')))?{card:e.card}:{})};
     }),
     chat:r.chat.filter(message=>!message.recipientPlayerId||message.recipientPlayerId===selfId),myItemCards:participant?(r.entries[index].itemCards??[]):[],visualEffects:r.visualEffects,reversalActive:participant&&r.turnPlayerId===selfId&&r.entries[index].reversalTurnId===r.turnId,finalCountdownRemainingTurns:r.finalCountdown?.remainingTurns,debugEnabled,music:r.music,drawing:initial?{id:initial.id,userId:initial.userId,drawerId:initial.drawerId}:r.drawing,
