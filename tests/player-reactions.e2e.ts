@@ -29,7 +29,8 @@ try{
   phone.on('websocket',ws=>ws.on('framereceived',frame=>{const m=JSON.parse(frame.payload.toString());if(m.type==='player-reaction')events.push(m.reaction);}));
   await page.goto(base);await phone.goto(base);
   const trigger=page.getByRole('button',{name:'与 手机玩家 互动',exact:true});
-  await trigger.click();assert(await page.getByRole('menuitem',{name:'送花 x1',exact:true}).isDisabled());await page.keyboard.press('Escape');
+  await trigger.click();assert(await page.getByRole('menuitem',{name:'送花 x1',exact:true}).isDisabled());
+  assert(await page.getByRole('menuitem',{name:'小纸条提示'}).isDisabled());await page.keyboard.press('Escape');
   await run(b,{type:'ready',ready:true});await run(a,{type:'start'});
   const chat=structuredClone(app.hub.roomFor(a.playerId)!.chat);
   await page.getByLabel('剩余互动额度').filter({hasText:'100 / 100'}).waitFor();
@@ -49,6 +50,45 @@ try{
   await phone.getByRole('menuitem',{name:'送花 x10',exact:true}).click();
   await phone.getByLabel('剩余互动额度').filter({hasText:'90 / 100'}).waitFor();
   assert.equal(events.length,11);assert.deepEqual(app.hub.roomFor(a.playerId)!.chat,chat);
+  for (const [sender, recipient, targetName, balance] of [
+    [page, phone, '手机玩家', 9], [phone, page, '桌面玩家', 90],
+  ] as const) {
+    const name = sender.getByRole('button', {name: '与 ' + targetName + ' 互动', exact: true});
+    const note = sender.getByRole('menuitem', {name: '小纸条提示'});
+    const dialog = sender.getByRole('dialog', {name: '小纸条提示'});
+    const input = dialog.getByRole('textbox', {name: '提示内容'});
+    const confirm = dialog.getByRole('button', {name: '确认投递'});
+    await name.click();
+    assert(await note.getByText('每局游戏仅限一次').isVisible());
+    await note.click();
+    await input.fill('放弃的草稿');
+    await dialog.getByRole('button', {name: '放弃'}).click();
+    await name.click();
+    await note.click();
+    assert.equal(await input.inputValue(), '');
+    await input.fill('   ');
+    assert(await confirm.isDisabled());
+    const limitText = '😊'.repeat(49) + '龙';
+    await input.fill(limitText + '多');
+    assert.equal(await input.inputValue(), limitText);
+    assert(await dialog.getByText('50/50').isVisible());
+    const hint = '可以从怪兽的属性开始猜。';
+    await input.fill(hint);
+    await sender.locator('.player-reaction-canvas[data-active="0"]').waitFor({state: 'attached'});
+    await sender.screenshot({path: 'test-results/paper-note-' + (sender === page ? 'desktop' : 'mobile') + '.png', animations: 'disabled'});
+    await confirm.click();
+    await dialog.waitFor({state: 'hidden'});
+    const message = `一名匿名玩家偷偷给${targetName}塞了一张小纸条："${hint}"`;
+    if (recipient === phone) await phone.getByRole('button', {name: /^粉红宇宙/}).click();
+    await recipient.getByRole('log').getByText(message, {exact: true}).waitFor();
+    if (recipient === phone) await phone.getByRole('button', {name: '关闭聊天面板'}).click();
+    await sender.reload();
+    await sender.getByLabel('剩余互动额度').filter({hasText: balance + ' / 100'}).waitFor();
+    await name.click();
+    assert(await note.isDisabled());
+    assert(await note.getByText('本局已投递').isVisible());
+    await sender.keyboard.press('Escape');
+  }
   for(let i=0;i<2;i++){
     const r=app.hub.roomFor(a.playerId)!;
     await run(r.turnPlayerId===a.playerId?a:b,{type:'give-up',turnId:r.turnId});
@@ -56,6 +96,8 @@ try{
   await run(a,{type:'next'});await run(b,{type:'ready',ready:true});await run(a,{type:'start'});
   await page.getByLabel('剩余互动额度').filter({hasText:'100 / 100'}).waitFor();
   await phone.getByLabel('剩余互动额度').filter({hasText:'100 / 100'}).waitFor();
+  await trigger.click();
+  assert(await page.getByRole('menuitem',{name:'小纸条提示'}).isEnabled());
   assert.deepEqual(errors,[]);
-  console.log('PASS desktop/mobile reaction menus, shared allowance, disabled quantities, silent room events, reload and next-round reset');
+  console.log('PASS desktop/mobile reactions and anonymous paper notes, draft cancellation, character limit, room chat, reload and round reset');
 }finally{await browser.close();await app.close();await store.close();}
