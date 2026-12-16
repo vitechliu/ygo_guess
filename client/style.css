@@ -129,3 +129,93 @@
 @media(max-width:520px){.room-heading{flex-direction:column;align-items:stretch}.room-heading-actions{width:100%;justify-content:flex-start}.room-heading-actions .players-count{width:auto;margin-left:auto}}
 
 .player-reaction-canvas{position:fixed;inset:0;width:100vw;height:100vh;z-index:80;pointer-events:none}
+
+/* Text prompts share the card frame as the target for flowers and eggs. */
+.concept-paper.card-frame {
+  aspect-ratio: auto;
+  background: transparent;
+  padding: 14px 5px 8px;
+  container-type: inline-size;
+}
+.concept-sheet {
+  --paper: #ffedac;
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: clamp(134px, 90cqi, 182px);
+  padding: 22px 10px 16px;
+  color: #343532;
+  background: repeating-linear-gradient(transparent 0 25px, #444c6b14 25px 26px),
+    linear-gradient(155deg, #ffffff55, transparent 55%), var(--paper);
+  border-radius: 2px 3px 12px 2px;
+  box-shadow: 2px 4px 6px #0005;
+  transform: rotate(-1.5deg);
+}
+.player-card:nth-child(3n+2) .concept-sheet { --paper: #f9cebf; transform: rotate(1.5deg); }
+.player-card:nth-child(3n) .concept-sheet { --paper: #c3e3f0; }
+.player-card.self .concept-sheet { --paper: #d7ebba; }
+.concept-sheet::before {
+  content: '';
+  position: absolute;
+  top: -9px;
+  width: 43%;
+  height: 19px;
+  background: repeating-linear-gradient(115deg, #f5e7cba8 0 5px, #e2cea7b8 5px 10px);
+  transform: rotate(-4deg);
+}
+.concept-sheet::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  border: 9px solid;
+  border-color: #0002 #152129 #152129 #0002;
+}
+.concept-sheet strong {
+  font: 600 clamp(20px, 15cqi, 30px)/1.4 "Kaiti SC", STKaiti, KaiTi, cursive;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.concept-sheet .long-concept { font-size: clamp(16px, 11cqi, 21px); }
+.concept-sheet span { display: grid; justify-items: center; gap: 6px; color: #414c40; }
+.concept-input { flex: 1 1 330px; min-width: 0; }
+.concept-input > div { display: flex; align-items: center; gap: 8px; }
+.concept-input input { font-size: 1rem; }
+.concept-input .field-label span { flex: none; }
+.concept-input .over-limit { color: #ffab96; }
+.concept-target, .submitted-note { overflow-wrap: anywhere; }
+.concept-vote { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.concept-vote header, .concept-vote footer { display: flex; align-items: center; gap: 8px; }
+.concept-vote header { color: var(--primary); font-weight: 600; margin-bottom: 8px; }
+.concept-vote header span, .concept-vote small { color: #afc2c9; font-size: .8125rem; font-weight: 400; }
+.concept-vote header span { margin-left: auto; }
+.concept-vote footer { justify-content: space-between; margin-top: 8px; }
+.concept-vote strong { color: #ffedac; }
+.room-page:has(.vote-toast) + .player-reaction-canvas { z-index: 39; }
+.action-zone .vote-dock { margin: auto; color: var(--primary); font-size: .875rem; }
+.action-zone .concept-vote header button { min-height: 32px; width: 32px; display: grid; place-items: center; }
+.vote-toast {
+  position: fixed;
+  z-index: 40;
+  top: max(14px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(425px, calc(100vw - 24px));
+  max-height: 80dvh;
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid #7d946d;
+  border-radius: 14px;
+  box-shadow: 0 15px 50px #0008;
+  background: #1a292d;
+}
+.vote-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin: 15px 0 10px; }
+.vote-options button { border-radius: 8px; background: #364c36; color: #daf1cd; font-weight: 600; }
+.vote-options button:nth-child(2) { background: #50432d; color: #f7dda9; }
+.vote-options button:nth-child(3) { background: #513438; color: #ffd2c9; }
+.vote-options button:hover { filter: brightness(1.22); }
+@media(max-width: 520px) {
+  .concept-input { flex-basis: 100%; }
+  .vote-toast { padding: 14px; font-size: .9375rem; }
+}

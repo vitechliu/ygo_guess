@@ -1,5 +1,6 @@
 import { randomUUID, randomInt } from 'node:crypto';
-import type { Card, RoomState, RoomView, Settings, Entry, ItemCardId, Chat, Command, MaskAppearance, DrawingPoint, PlayerReactionKind } from '../shared/types.js';
+import type { VoteChoice, Card, RoomState, RoomView, Settings, Entry, ItemCardId, Chat, Command, MaskAppearance, DrawingPoint, PlayerReactionKind } from '../shared/types.js';
+import { validConcept } from '../shared/concept.js';
 import { ITEM_CARDS } from '../shared/item-cards.js';
 import { PLAYABLE_MUSIC_TRACKS, musicCandidates } from '../shared/music.js';
 import { MASKED_HEROES } from '../shared/masked-heroes.js';
@@ -23,6 +24,7 @@ export function drawItemCard(roll=randomInt(totalWeight)):ItemCardId {
   throw new GameError('道具卡池未配置');
 }
 export function debugAction(r:RoomState,command:Extract<Command,{type:'debug'}>) {
+  requireGame(!r.settings.textMode,'自定义模式不支持道具调试');
   if(command.action==='start-solo'){
     requireGame(r.phase==='lobby'&&members(r).length===1,'单人测试只能在只有房主的等待房间开始');
     join(r,'debug-bot:'+r.code,'测试玩家');
@@ -95,8 +97,15 @@ export function expireVisualEffects(r:RoomState,now=Date.now()) {
   return changed;
 }
 export function system(r: RoomState, text: string, kind?: Chat['kind'], recipientPlayerId?:string) { r.chat.push({id:randomUUID(),name:'房间消息',text,time:Date.now(),system:true,...(kind?{kind}:{}),...(recipientPlayerId?{recipientPlayerId}:{})}); r.chat=r.chat.slice(-100); }
+function checkedSettings(settings: Settings): Settings {
+  requireGame(!settings.initialDrawing || settings.mode === 'custom', '初始画猜仅支持好友出题');
+  if (!settings.textMode) return settings;
+  requireGame(settings.mode === 'custom', '自定义模式仅支持好友出题');
+  return { ...settings, itemCards: false };
+}
+
 export function createRoom(code: string, playerId: string, name: string, settings: Settings): RoomState {
-  requireGame(!settings.initialDrawing||settings.mode==='custom','初始画猜仅支持好友出题');
+  settings = checkedSettings(settings);
   return {code,hostId:playerId,settings,phase:'lobby',round:0,players:[{id:playerId,name,seat:0,score:0,ready:false,left:false}],entries:[],turnPlayerId:null,turnId:'',setupId:'',version:0,chat:[],history:[],processed:[],createdAt:Date.now(),lastActivityAt:Date.now()};
 }
 export function join(r: RoomState, id: string, name: string) {
@@ -111,11 +120,11 @@ export function join(r: RoomState, id: string, name: string) {
 }
 export function updateSettings(r:RoomState,settings:Settings) {
   requireGame(r.phase==='lobby','仅准备阶段可以修改设置');
-  requireGame(!settings.initialDrawing||settings.mode==='custom','初始画猜仅支持好友出题');
-  if((r.settings.initialDrawing??false)===(settings.initialDrawing??false)&&r.settings.mode===settings.mode&&r.settings.attempts===settings.attempts&&(r.settings.itemCards??true)===(settings.itemCards??true))return;
+  settings = checkedSettings(settings);
+  if(!!r.settings.textMode===!!settings.textMode&&(r.settings.initialDrawing??false)===(settings.initialDrawing??false)&&r.settings.mode===settings.mode&&r.settings.attempts===settings.attempts&&(r.settings.itemCards??true)===(settings.itemCards??true))return;
   r.settings=settings;
   for(const p of members(r))if(p.id!==r.hostId)p.ready=false;
-  system(r,'房主修改了规则：'+(settings.mode==='custom'?'好友出题':'随机分配')+' · 每局 '+settings.attempts+' 次猜测 · 道具卡'+(settings.itemCards===false?'关闭':'开启')+(settings.initialDrawing?' · 初始画猜开启':'')+'。请重新准备');
+  system(r,'房主修改了规则：'+(settings.mode==='custom'?'好友出题':'随机分配')+(settings.textMode?' · 自定义模式':'')+' · 每局 '+settings.attempts+' 次猜测 · 道具卡'+(settings.itemCards===false?'关闭':'开启')+(settings.initialDrawing?' · 初始画猜开启':'')+'。请重新准备');
 }
 export function shuffleSeats(r:RoomState) {
   requireGame(r.phase==='lobby','仅准备阶段可以打乱顺序');
@@ -145,7 +154,7 @@ export function startRound(r: RoomState, pool: Card[] = []) {
     for(const e of r.entries) { const index=randomInt(candidates.length); e.card=candidates.splice(index,1)[0]; e.submitted=true; }
     beginGuessing(r);
   } else r.phase='setting';
-  system(r,'第 '+r.round+' 局开始'+(r.phase==='setting'?'，请为下家选卡':''));
+  system(r,'第 '+r.round+' 局开始'+(r.phase==='setting'?(r.settings.textMode?'，请为下家出题':'，请为下家选卡'):''));
 }
 // Allow reactions through the result screen, independently of turns and item cards.
 export function sendPlayerReaction(r:RoomState,id:string,targetId:string,kind:PlayerReactionKind,quantity:1|10,setupId:string) {
@@ -178,25 +187,35 @@ export function sendPaperNote(r: RoomState, senderId: string, targetId: string, 
   system(r, `一名匿名玩家偷偷给${target.name}塞了一张小纸条："${text.trim()}"`);
 }
 export function submitCard(r: RoomState, id: string, card: Card, setupId: string) {
+  requireGame(!r.settings.textMode, '自定义模式请提交文字');
+  submitQuestion(r, id, { card }, setupId);
+}
+
+export function submitConcept(r: RoomState, id: string, text: string, setupId: string) {
+  requireGame(r.settings.textMode && validConcept(text), '请填写 1～20 个字符的游戏王概念');
+  submitQuestion(r, id, { concept: text.trim() }, setupId);
+}
+
+function submitQuestion(r: RoomState, id: string, question: { card: Card } | { concept: string }, setupId: string) {
   requireGame(r.phase==='setting'&&r.setupId===setupId,'出题阶段已变化，请刷新状态');
   const index=r.entries.findIndex(e=>e.playerId===id);
   requireGame(index>=0,'你将在下一局参赛');
   requireGame(!r.entries[index].submitted,'本局出题已提交');
-  r.entries[(index+1)%r.entries.length].card=card;
+  Object.assign(r.entries[(index+1)%r.entries.length], question);
   r.entries[index].submitted=true;
   if(r.entries.every(e=>e.submitted)) {
     if(r.settings.mode==='custom'&&r.settings.initialDrawing){
       r.phase='drawing';
       r.initialDrawings=r.entries.map((entry,index)=>({id:randomUUID(),drawerId:entry.playerId,userId:r.entries[(index+r.entries.length-1)%r.entries.length].playerId,strokes:[],submitted:false}));
-      system(r,'所有人已出题，请为上家绘画，全部提交后开始猜卡');
-    } else { beginGuessing(r); system(r,'所有人已出题，猜卡开始'); }
+      system(r,'所有人已出题，请为上家绘画，全部提交后开始猜测');
+    } else { beginGuessing(r); system(r,r.settings.textMode?'所有人已出题，猜题开始':'所有人已出题，猜卡开始'); }
   }
 }
 export function completeInitialDrawing(r:RoomState,id:string,drawingId:string) {
   const drawing=r.initialDrawings?.find(d=>d.id===drawingId&&d.drawerId===id&&!d.submitted);
   requireGame(r.phase==='drawing'&&drawing,'当前不能提交画作');
   drawing.submitted=true;
-  if(r.initialDrawings!.every(d=>d.submitted)){beginGuessing(r);system(r,'所有人已完成绘画，猜卡开始');}
+  if(r.initialDrawings!.every(d=>d.submitted)){beginGuessing(r);system(r,r.settings.textMode?'所有人已完成绘画，猜题开始':'所有人已完成绘画，猜卡开始');}
 }
 export function addInitialDrawingStroke(r:RoomState,id:string,drawingId:string,points:DrawingPoint[],continuation:boolean) {
   const drawing=r.initialDrawings?.find(d=>d.id===drawingId&&d.drawerId===id&&!d.submitted);
@@ -221,6 +240,7 @@ function activate(r: RoomState,e: Entry) {
 }
 export function validateTurn(r: RoomState, id: string, turnId: string, force=false) {
   requireGame(r.phase==='guessing'&&r.turnId===turnId,'回合已变化，请以最新状态为准');
+  requireGame(!r.vote, '请等待投票结束');
   requireGame(force||r.turnPlayerId===id,'还没有轮到你');
 }
 export function useItemCard(r:RoomState,id:string,instanceId:string,turnId:string,targetPlayerId?:string,online=new Set<string>(),changeoverAppearance?:MaskAppearance) {
@@ -448,19 +468,72 @@ export function useItemCard(r:RoomState,id:string,instanceId:string,turnId:strin
     case 'test-card':system(r,name+'使用了测试卡','item-card');break;
   }
 }
-export function guess(r: RoomState,id: string,card: Card,turnId: string) {
-  validateTurn(r,id,turnId);
-  const e=r.entries.find(e=>e.playerId===id)!;
-  requireGame(e.status==='playing'&&e.attempts>0,'本局已结束');
+export function guess(r: RoomState, id: string, card: Card, turnId: string) {
+  validateTurn(r, id, turnId);
+  requireGame(!r.settings.textMode, '自定义模式请提交文字');
+  const entry = r.entries.find(e => e.playerId === id)!;
+  resolveGuess(r, entry, card.name, entry.card?.cid === card.cid);
+}
+
+export function guessConcept(r: RoomState, id: string, text: string, turnId: string, online: Set<string>) {
+  validateTurn(r, id, turnId);
+  requireGame(r.settings.textMode && validConcept(text), '请输入 1～20 个字符的猜测');
+  const entry = r.entries.find(e => e.playerId === id);
+  requireGame(entry?.status === 'playing' && entry.attempts > 0 && entry.concept, '本局已结束');
+  const ballots = r.entries
+    .filter(e => e.playerId !== id && isRoundParticipant(e) && online.has(e.playerId))
+    .map(e => ({ playerId: e.playerId }));
+  r.vote = { guess: text.trim(), ballots };
+  settleVote(r);
+}
+
+function currentVote(r: RoomState, turnId: string) {
+  requireGame(r.phase === 'guessing' && r.turnId === turnId && r.vote, '投票已结束或回合已变化');
+  return r.vote;
+}
+
+export function castVote(r: RoomState, id: string, choice: VoteChoice, turnId: string) {
+  const vote = currentVote(r, turnId);
+  const ballot = vote.ballots.find(b => b.playerId === id);
+  requireGame(ballot && !ballot.choice, '你没有投票资格或已经投过票');
+  ballot.choice = choice;
+  settleVote(r);
+}
+
+export function endVote(r: RoomState, id: string, turnId: string) {
+  const vote = currentVote(r, turnId);
+  requireGame(id === r.hostId && id !== r.turnPlayerId, '只有房主可以结束其他玩家的投票');
+  for (const ballot of vote.ballots) ballot.choice ??= 'wrong';
+  settleVote(r);
+}
+
+function settleVote(r: RoomState) {
+  const { guess, ballots } = r.vote!;
+  if (ballots.some(b => !b.choice)) return;
+  const totals = { correct: 0, close: 0, wrong: 0 };
+  for (const ballot of ballots) totals[ballot.choice!]++;
+  const matched = totals.wrong === 0 && totals.correct >= totals.close;
+  const summary = ballots.length
+    ? ` · ✅ 正确 ${totals.correct} / 🤏 接近 ${totals.close} / ❌ 错误 ${totals.wrong}`
+    : ' · 无其他在线参赛玩家，自动猜中';
+  delete r.vote;
+  resolveGuess(r, r.entries.find(e => e.playerId === r.turnPlayerId)!, guess, matched, summary);
+}
+
+function resolveGuess(r: RoomState, e: Entry, guess: string, matched: boolean, summary = '') {
+  requireGame(e.status === 'playing' && e.attempts > 0, '本局已结束');
+  const player = r.players.find(p => p.id === e.playerId)!;
   e.attempts--;
-  if(e.card?.cid===card.cid) {
-    e.status='solved'; e.points=Math.max(1,Math.round(1000/e.turns));
-    r.players.find(p=>p.id===id)!.score+=e.points;
-    system(r,r.players.find(p=>p.id===id)!.name+' 猜对了卡牌「'+e.card!.name+'」，获得 '+e.points+' 分','guess-correct');
+  if (matched) {
+    e.status = 'solved';
+    e.points = Math.max(1, Math.round(1000 / e.turns));
+    player.score += e.points;
+    const result = r.settings.textMode ? `猜测了「${guess}」，猜中「${e.concept}」` : `猜对了卡牌「${e.card!.name}」`;
+    system(r, `${player.name} ${result}，获得 ${e.points} 分${summary}`, 'guess-correct');
   } else {
-    if(e.reversalTurnId===r.turnId)e.attempts=0;
-    if(e.attempts===0){e.status='failed';e.failedByGuess=true;}
-    system(r,r.players.find(p=>p.id===id)!.name+' 猜测了「'+card.name+'」，未猜中'+(e.attempts===0?'，本局机会已用完':''),'guess-wrong');
+    if (e.reversalTurnId === r.turnId) e.attempts = 0;
+    if (e.attempts === 0) { e.status = 'failed'; e.failedByGuess = true; }
+    system(r, `${player.name} 猜测了「${guess}」，未猜中${e.attempts === 0 ? '，本局机会已用完' : ''}${summary}`, 'guess-wrong');
   }
   advance(r);
 }
@@ -473,7 +546,7 @@ export function giveUp(r:RoomState,id:string,turnId:string) {
   advance(r);
 }
 export function canSkipTurn(r:RoomState) {
-  return r.phase==='guessing'&&r.entries.filter(e=>e.status==='playing').length>1;
+  return !r.vote&&r.phase==='guessing'&&r.entries.filter(e=>e.status==='playing').length>1;
 }
 export function skip(r:RoomState,id:string,turnId:string,force=false) {
   validateTurn(r,id,turnId,force);
@@ -503,6 +576,7 @@ function advance(r:RoomState) {
   finishRound(r);
 }
 export function finishRound(r:RoomState,early=false) {
+  delete r.vote;
   for(const e of r.entries){e.itemCards=[];e.skipNextTurns=0;}
   r.visualEffects={};
   r.music=undefined;
@@ -546,16 +620,23 @@ export function leave(r:RoomState,id:string,online:Set<string>,removedBy?:'房�
   if(r.phase==='setting'&&e) {
     const eligible=r.entries.filter(e=>e.status!=='left');
     if(eligible.length<2) { finishRound(r,true); return; }
-    r.entries=eligible.map(e=>({...e,card:undefined,submitted:false}));
+    r.entries=eligible.map(e=>({...e,card:undefined,concept:undefined,submitted:false}));
     r.setupId=randomUUID(); system(r,'成员发生变化，请重新为下家出题');
   } else if(r.phase==='drawing'&&e) {
     r.initialDrawings=r.initialDrawings?.filter(d=>d.userId!==id);
     for(const d of r.initialDrawings??[])if(d.drawerId===id)d.submitted=true;
     if(r.entries.filter(entry=>entry.status!=='left').length<2)finishRound(r,true);
-    else if(r.initialDrawings?.every(d=>d.submitted)){beginGuessing(r);system(r,'绘画完成，猜卡开始');}
+    else if(r.initialDrawings?.every(d=>d.submitted)){beginGuessing(r);system(r,r.settings.textMode?'绘画完成，猜题开始':'绘画完成，猜卡开始');}
   } else if(r.phase==='guessing') {
-    if(r.entries.filter(entry=>remaining.some(p=>p.id===entry.playerId)).length<2)finishRound(r,true);
-    else if(r.turnPlayerId===id)advance(r);
+    // Departure takes priority over an automatic ballot, even for the final voter.
+    if (r.entries.filter(isRoundParticipant).length < 2) {
+      finishRound(r, true);
+    } else if (r.turnPlayerId === id) {
+      delete r.vote;
+      advance(r);
+    } else if (r.vote?.ballots.some(b => b.playerId === id && !b.choice)) {
+      castVote(r, id, 'correct', r.turnId);
+    }
   }
 }
 export function view(r:RoomState,selfId:string,online:Set<string>,debugEnabled=false):RoomView {
@@ -565,15 +646,21 @@ export function view(r:RoomState,selfId:string,online:Set<string>,debugEnabled=f
   const initial=r.phase==='drawing'&&participant?r.initialDrawings?.find(d=>d.drawerId===selfId&&!d.submitted):undefined;
   const next=participant?r.entries[(index+1)%r.entries.length]:undefined;
   return {code:r.code,hostId:r.hostId,settings:r.settings,phase:r.phase,round:r.round,turnCycle:r.turnCycle??1,canSkipTurn:canSkipTurn(r),turnPlayerId:r.turnPlayerId,turnId:r.turnId,setupId:r.setupId,version:r.version,selfId,
+    ...(r.vote ? { vote: {
+      guess: r.vote.guess,
+      voterIds: r.vote.ballots.map(b => b.playerId),
+      pendingIds: r.vote.ballots.filter(b => !b.choice).map(b => b.playerId),
+    } } : {}),
     myPaperNoteSent:r.paperNoteSenders?.includes(selfId)??false,
     players:r.players.map(p=>{
       const e=r.entries.find(e=>e.playerId===p.id);
+      const visible = reveal || (r.phase === 'guessing' && (!participant || p.id !== selfId || e?.status === 'solved'));
       return {...p,name:(r.visualEffects?.clownNames?.[p.id]?.endsAt??0)>Date.now()?'🤡':p.name,online:online.has(p.id),waiting:r.phase!=='lobby'&&!isRoundParticipant(e)&&!p.left,status:e?.status,attempts:e?.attempts??r.settings.attempts,turns:e?.turns??0,points:e?.points??0,submitted:e?.submitted??false,...(r.phase==='drawing'&&e&&e.status!=='left'?{drawingSubmitted:!r.initialDrawings?.some(d=>d.drawerId===p.id&&!d.submitted)}:{}),failedByGuess:e?.failedByGuess??false,
-        ...(e?.card&&(reveal||(r.phase==='guessing'&&(!participant||p.id!==selfId||e.status==='solved')))?{card:e.card}:{})};
+        ...(visible && e?.card ? {card:e.card} : {}), ...(visible && e?.concept ? {concept:e.concept} : {})};
     }),
     chat:r.chat.filter(message=>!message.recipientPlayerId||message.recipientPlayerId===selfId),myItemCards:participant?(r.entries[index].itemCards??[]):[],visualEffects:r.visualEffects,reversalActive:participant&&r.turnPlayerId===selfId&&r.entries[index].reversalTurnId===r.turnId,finalCountdownRemainingTurns:r.finalCountdown?.remainingTurns,debugEnabled,music:r.music,drawing:initial?{id:initial.id,userId:initial.userId,drawerId:initial.drawerId}:r.drawing,
-    ...(initial?{drawingStrokes:initial.strokes,initialDrawingCard:r.entries.find(e=>e.playerId===initial.userId)?.card}:{}),
+    ...(initial?{drawingStrokes:initial.strokes,initialDrawingCard:r.entries.find(e=>e.playerId===initial.userId)?.card,initialDrawingConcept:r.entries.find(e=>e.playerId===initial.userId)?.concept}:{}),
     ...(r.initialDrawings?{drawingProgress:{completed:r.initialDrawings.filter(d=>d.submitted).length,total:r.initialDrawings.length},...((r.phase==='guessing'||reveal)?{initialDrawings:r.initialDrawings}:{})}:{}),
-    ...(r.phase==='setting'&&participant?{nextPlayerName:r.players.find(p=>p.id===next?.playerId)?.name,mySubmittedCard:r.entries[index].submitted?next?.card:undefined}:{}),
+    ...(r.phase==='setting'&&participant?{nextPlayerName:r.players.find(p=>p.id===next?.playerId)?.name,mySubmittedCard:r.entries[index].submitted?next?.card:undefined,mySubmittedConcept:r.entries[index].submitted?next?.concept:undefined}:{}),
     history:participant?r.history.map(result=>({round:result.round,entries:result.entries.map(({itemCards,...entry})=>entry)})):[]};
 }

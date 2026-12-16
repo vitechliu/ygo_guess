@@ -2,7 +2,7 @@ import packageInfo from '../package.json' with { type: 'json' };
 
 export const GAME_VERSION = packageInfo.version;
 // Raise this only when older pages can no longer safely use the current game.
-export const MIN_CLIENT_VERSION = '4.0.0';
+export const MIN_CLIENT_VERSION = '4.6.0';
 export interface VersionPolicy { currentVersion: string; minClientVersion: string }
 export const VERSION_POLICY: VersionPolicy = { currentVersion: GAME_VERSION, minClientVersion: MIN_CLIENT_VERSION };
 

@@ -17,7 +17,7 @@ function lastActivity(room:RoomState){
   return room.lastActivityAt??Math.max(room.createdAt,...room.processed.map(p=>p.at),...room.chat.filter(m=>!m.system).map(m=>m.time));
 }
 const code=z.string().regex(/^[A-Z2-9]{6}$/), playerId=z.string().max(64), turnId=z.string().uuid();
-const settings=z.object({mode:z.enum(['custom','random']),attempts:z.number().int().min(1).max(10),itemCards:z.boolean().default(true),initialDrawing:z.boolean().default(false)});
+const settings=z.object({mode:z.enum(['custom','random']),attempts:z.number().int().min(1).max(10),textMode:z.boolean().optional(),itemCards:z.boolean().default(true),initialDrawing:z.boolean().default(false)});
 const debugCardId=z.custom<keyof typeof ITEM_CARDS>(value=>typeof value==='string'&&Object.hasOwn(ITEM_CARDS,value));
 const schemas=[
   z.object({...base,type:z.literal('create'),settings}),
@@ -25,6 +25,10 @@ const schemas=[
   z.object({...base,type:z.literal('join'),code}),
   z.object({...base,type:z.literal('ready'),ready:z.boolean()}),
   ...(['start','next','leave','admin-list','shuffle'] as const).map(type=>z.object({...base,type:z.literal(type)})),
+  z.object({...base,type:z.literal('set-concept'),text:z.string(),setupId:z.string().uuid()}),
+  z.object({...base,type:z.literal('guess-concept'),text:z.string(),turnId}),
+  z.object({...base,type:z.literal('vote'),choice:z.enum(['correct','close','wrong']),turnId}),
+  z.object({...base,type:z.literal('end-vote'),turnId}),
   z.object({...base,type:z.literal('set-card'),cardId:z.number().int().positive().max(9999999999),setupId:z.string().uuid()}),
   z.object({...base,type:z.literal('guess'),cardId:z.number().int().positive().max(9999999999),turnId}),
   z.object({...base,type:z.literal('use-item-card'),instanceId:z.string().uuid(),turnId,targetPlayerId:playerId.optional()}),
@@ -62,7 +66,7 @@ export class Hub {
       if(r.phase==='match-end')r.phase='round-end';
       r.turnCycle??=Math.max(1,...r.entries.map(e=>e.turns));
       r.turnCycleStartPlayerId??=r.entries[(r.round-1)%r.entries.length]?.playerId;
-      r.settings={mode:r.settings.mode,attempts:r.settings.attempts,itemCards:r.settings.itemCards,initialDrawing:r.settings.mode==='custom'&&r.settings.initialDrawing};
+      r.settings={...(r.settings.textMode?{textMode:true}:{}),mode:r.settings.mode,attempts:r.settings.attempts,itemCards:r.settings.itemCards,initialDrawing:r.settings.mode==='custom'&&r.settings.initialDrawing};
       this.rooms.set(r.code,r);
     }
     await this.cleanupRooms();
@@ -196,6 +200,7 @@ export class Hub {
     if(c.type.startsWith('admin-'))E.requireGame(session.admin,'需要超级管理员权限');
     if(c.type==='guess'||c.type==='give-up'||c.type==='set-card'){
       const r=this.requireMember(session);
+      E.requireGame(c.type==='give-up'||!r.settings.textMode,'自定义模式请提交文字');
       if(c.type==='guess'||c.type==='give-up')E.validateTurn(r,session.playerId,c.turnId);
       else E.requireGame(r.phase==='setting'&&r.setupId===c.setupId&&r.entries.some(e=>e.playerId===session.playerId&&!e.submitted),'当前不能出题');
     }
@@ -249,6 +254,10 @@ export class Hub {
           case 'shuffle':host();E.shuffleSeats(r);break;
           case 'start':host();E.startRound(r,pool);break;
           case 'next':host();E.returnToLobby(r);break;
+          case 'set-concept':E.submitConcept(r,session.playerId,c.text,c.setupId);break;
+          case 'guess-concept':E.guessConcept(r,session.playerId,c.text,c.turnId,this.online());break;
+          case 'vote':E.castVote(r,session.playerId,c.choice,c.turnId);break;
+          case 'end-vote':E.endVote(r,session.playerId,c.turnId);break;
           case 'set-card':E.submitCard(r,session.playerId,card!,c.setupId);break;
           case 'guess':E.guess(r,session.playerId,card!,c.turnId);break;
           case 'use-item-card':E.useItemCard(r,session.playerId,c.instanceId,c.turnId,c.targetPlayerId,this.onlineFor(r),changeoverCard);break;
@@ -265,7 +274,7 @@ export class Hub {
           case 'admin-skip':E.skip(r,session.playerId,c.turnId,true);break;
           case 'admin-kick':E.leave(r,c.playerId,this.online(),'管理员');break;
           case 'admin-transfer':E.requireGame(E.members(r).some(p=>p.id===c.playerId)&&this.online().has(c.playerId),'请选择在线的房间成员');r.hostId=c.playerId;E.system(r,'管理员已转移房主');break;
-          case 'admin-close':r.phase='closed';r.turnId='';r.turnPlayerId=null;break;
+          case 'admin-close':delete r.vote;r.phase='closed';r.turnId='';r.turnPlayerId=null;break;
         }
         if(c.type.startsWith('admin-'))audit={actor:session.playerId,action:c.type,target:r.code+('playerId'in c?':'+c.playerId:'')};
       }

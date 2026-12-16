@@ -30,7 +30,7 @@ try{
  await b.goto(base+'/?room='+code);await b.getByLabel('你的昵称').fill('游戏');await b.getByRole('button',{name:'加入牌桌',exact:true}).click();await b.getByRole('button',{name:'我准备好了'}).waitFor();
  assert.equal(await b.getByRole('button',{name:'移除玩家 游星'}).count(),0);
  await a.getByRole('button',{name:'移除玩家 游戏'}).click();await a.getByRole('button',{name:'取消',exact:true}).click();assert(snapshots.get(a)!.players.some(p=>p.name==='游戏'&&!p.left));
- await b.getByLabel('聊天消息').fill('准备好了吗？');await b.getByRole('button',{name:'发送消息'}).click();await a.getByRole('log').getByText('准备好了吗？',{exact:true}).waitFor();
+ await b.getByLabel('聊天内容').fill('准备好了吗？');await b.getByRole('button',{name:'发送',exact:true}).click();await a.getByRole('log').getByText('准备好了吗？',{exact:true}).waitFor();
  await b.getByRole('button',{name:'我准备好了'}).click();await waitFor(()=>snapshots.get(a)?.players.some(p=>p.name==='游戏'&&p.ready)??false,'ready');
  assert.equal(await b.getByRole('button',{name:'保存设置'}).count(),0);
  await a.getByRole('radio',{name:'随机分配'}).check();await a.getByLabel('房间每局猜测机会').fill('2');await a.getByRole('button',{name:'保存设置'}).click();
@@ -55,7 +55,9 @@ try{
  await a.locator('.card-image-button img').evaluateAll(async imgs=>{await Promise.all(imgs.map(i=>(i as HTMLImageElement).decode()));});
  await a.screenshot({path:'test-results/game-desktop.png',fullPage:true});check('real fuzzy API, pagination, keyboard choice, CDN image loading and hidden own answer');
  await c.goto(base+'/?room='+code);await c.getByLabel('你的昵称').fill('十代');await c.getByRole('button',{name:'加入牌桌',exact:true}).click();await waitFor(()=>snapshots.get(c)?.players.some(p=>p.name==='十代'&&p.waiting)??false,'late join');assert.equal(snapshots.get(c)!.players.filter(p=>p.card).length,2);assert.equal(await c.locator('.card-image-button').count(),2);assert.equal(snapshots.get(c)!.players.find(p=>p.name==='十代')!.card,undefined);
- await c.getByLabel('聊天消息').fill('我从下一局加入！');await c.getByRole('button',{name:'发送消息'}).click();await a.getByRole('log').getByText('我从下一局加入！',{exact:true}).waitFor();
+ await c.getByRole('button',{name:'粉红宇宙',exact:true}).click();
+ await c.getByLabel('聊天内容').fill('我从下一局加入！');await c.getByRole('button',{name:'发送',exact:true}).click();await a.getByRole('log').getByText('我从下一局加入！',{exact:true}).waitFor();
+ await c.getByRole('button',{name:'关闭聊天面板'}).click();
  const before=snapshots.get(a)!.turnId;await a.reload();await waitFor(()=>snapshots.get(a)?.turnId===before&&!!snapshots.get(a)?.players.find(p=>p.id===snapshots.get(a)!.selfId),'reload');await a.getByRole('button',{name:'跳过回合',exact:true}).click();await waitFor(()=>snapshots.get(b)?.turnPlayerId===snapshots.get(b)?.selfId,'b turn');
  await pick(b,targets[0].name,'提交猜测');await waitFor(()=>snapshots.get(a)?.turnPlayerId===snapshots.get(a)?.selfId,'a turn');
  await waitFor(()=>snapshots.get(b)?.players.find(p=>p.id===snapshots.get(b)!.selfId)?.card?.cid===targets[0].cid,'solved player sees own card');
@@ -74,12 +76,12 @@ try{
  await waitFor(()=>snapshots.get(a)?.players.filter(p=>!p.left&&p.id!==snapshots.get(a)!.hostId).every(p=>p.ready)??false,'ready for next round');
  await a.getByRole('button',{name:'开始游戏'}).click();await waitFor(()=>snapshots.get(c)?.phase==='setting','next round');
  await pick(a,targets[0].name,'确认出题');await pick(b,targets[1].name,'确认出题');await pick(c,targets[2].name,'确认出题');
- await waitFor(()=>snapshots.get(b)?.phase==='guessing','second guessing');assert.equal(snapshots.get(b)!.turnPlayerId,snapshots.get(b)!.selfId);assert(!snapshots.get(c)!.players.find(p=>p.name==='十代')!.waiting);assert.equal(snapshots.get(c)!.players.find(p=>p.name==='十代')!.card,undefined);assert.equal(snapshots.get(c)!.players.filter(p=>p.card).length,2);
- await overflow(c);await c.locator('.card-image-button img').evaluateAll(async imgs=>{await Promise.all(imgs.map(i=>(i as HTMLImageElement).decode()));});await c.screenshot({path:'test-results/game-mobile.png',fullPage:true});
+ await waitFor(()=>snapshots.get(b)?.phase==='guessing'&&snapshots.get(c)?.phase==='guessing','second guessing');assert.equal(snapshots.get(b)!.turnPlayerId,snapshots.get(b)!.selfId);assert(!snapshots.get(c)!.players.find(p=>p.name==='十代')!.waiting);assert.equal(snapshots.get(c)!.players.find(p=>p.name==='十代')!.card,undefined);assert.equal(snapshots.get(c)!.players.filter(p=>p.card).length,2);
+ await c.locator('.card-image-button img').nth(1).waitFor();await overflow(c);await c.locator('.card-image-button img').evaluateAll(async imgs=>{await Promise.all(imgs.map(i=>(i as HTMLImageElement).decode()));});await c.screenshot({path:'test-results/game-mobile.png',fullPage:true});
  await pick(b,targets[0].name,'提交猜测');await waitFor(()=>snapshots.get(c)?.turnPlayerId===snapshots.get(c)?.selfId,'c turn');await pick(c,targets[1].name,'提交猜测');await waitFor(()=>snapshots.get(a)?.turnPlayerId===snapshots.get(a)?.selfId,'a final turn');
  await a.getByRole('button',{name:'放弃本局'}).click();await a.getByRole('button',{name:'取消',exact:true}).click();assert.equal(snapshots.get(a)!.turnPlayerId,snapshots.get(a)!.selfId);
  await a.getByRole('button',{name:'放弃本局'}).click();await a.getByRole('button',{name:'确认',exact:true}).click();
- await a.getByText('累计积分排行榜',{exact:true}).waitFor();assert.equal(snapshots.get(a)!.phase,'round-end');assert.equal(snapshots.get(a)!.players.find(p=>p.name==='游星')!.status,'failed');assert.equal(snapshots.get(a)!.players.find(p=>p.name==='游星')!.attempts,0);assert(await a.getByRole('log').getByText('游星 放弃了本局猜题，剩余猜测机会已清零').count()>0);assert.equal(snapshots.get(a)!.players.find(p=>p.name==='游戏')!.score,2000);check('second round seating, rotated starter, mobile search, confirmed give-up and ranking');
+ await a.getByText('累计积分排行榜',{exact:true}).waitFor();assert.equal(snapshots.get(a)!.phase,'round-end');assert.equal(snapshots.get(a)!.players.find(p=>p.name==='游星')!.status,'failed');assert.equal(snapshots.get(a)!.players.find(p=>p.name==='游星')!.attempts,0);await a.getByRole('log').getByText('游星 放弃了本局猜题，剩余猜测机会已清零').waitFor();assert.equal(snapshots.get(a)!.players.find(p=>p.name==='游戏')!.score,2000);check('second round seating, rotated starter, mobile search, confirmed give-up and ranking');
  const admin=await newPage();await admin.goto(base+'/admin/entry?key=e2e-local-only');await admin.getByRole('heading',{name:'房间管理',exact:true}).waitFor();assert.equal(new URL(admin.url()).pathname,'/admin');assert.equal(new URL(admin.url()).search,'');assert.equal(await admin.locator('.card-image-button').count(),0);
  await admin.getByRole('button',{name:'解散房间',exact:true}).click();await admin.getByRole('button',{name:'确认',exact:true}).click();await a.getByRole('heading',{name:'入座，开一局。'}).waitFor();check('admin exchange strips secret, management view hides answers, room dissolution');
  await c.goto(base);await c.getByRole('heading',{name:'入座，开一局。'}).waitFor();await overflow(c);await c.screenshot({path:'test-results/home-mobile.png',fullPage:true});

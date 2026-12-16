@@ -52,7 +52,7 @@ test('transport blocks old clients before join, switch and room restoration; cur
     await live.wait(m => m.type === 'ack' && m.id === 'create');
     const room = app.hub.roomFor(host.session.playerId)!;
     const before = JSON.stringify(room);
-    for (const version of [undefined, '3.4.0', 'garbage', '5.0.0']) {
+    for (const version of [undefined, '4.5.0', '3.4.0', 'garbage', '5.0.0']) {
       const old = await connect(guestUser.cookie, version);
       const error = await old.wait(m => m.type === 'error');
       assert(error.type === 'error' && error.code === 'UPDATE_REQUIRED');
